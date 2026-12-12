@@ -125,7 +125,7 @@ describe('render (pure snapshot → the generated pages)', () => {
 })
 
 describe('pickFiles (the full-mirror limits, plan §2.4/§2.5)', () => {
-  const f = (path: string, size: number, over: { mode?: string; sha?: string } = {}) => ({ path, size, sha: over.sha ?? 's', mode: over.mode ?? '100644' })
+  const f = (path: string, size: number | null, over: { mode?: string; sha?: string } = {}) => ({ path, size, sha: over.sha ?? 's', mode: over.mode ?? '100644' })
 
   it('copies at most 50,000 files, 20 MB each, 2 GB per repo; shallow paths win', () => {
     const root = f('README.md', 10)

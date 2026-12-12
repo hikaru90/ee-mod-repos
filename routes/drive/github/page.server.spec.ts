@@ -43,6 +43,9 @@ bindPageActions({
   runAsClick: async () => {
     throw new Error('this page runs no registry tool')
   },
+  runAsPerson: async () => {
+    throw new Error('this page runs no registry tool')
+  },
   refusalReport: (error, ctx) => report(error, ctx),
 })
 

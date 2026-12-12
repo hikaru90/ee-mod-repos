@@ -25,6 +25,7 @@ function context(on: Set<string>, ports: Record<string, unknown> = {}): Official
         if (!(name in ports) || !on.has(owner!)) throw Object.assign(new Error(`Port ${name} is not available`), { name: 'KernelError', code: 'port_unavailable' })
         return ports[name] as T
       },
+      onChange: () => () => {},
     },
     data: { ...base.data, db: unused('data.db') },
     ...({ github, keys: { legacyKey: unused('keys') }, company: { ownerId: unused('company'), outputLanguage: unused('company') } } as object),

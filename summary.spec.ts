@@ -1,4 +1,4 @@
-import type { RepoSnapshot } from './snapshot-types'
+import type { RepoSnapshot, RepoSummary } from './snapshot-types'
 import { describe, expect, it, vi } from 'vitest'
 import { llmHttpError, llmNotConfiguredError, OutputScriptError } from 'eigen-sdk/official'
 import { takeSnapshot } from './snapshot'
@@ -34,7 +34,7 @@ async function snap(d: FakeRepoData, at: string, prev: RepoSnapshot | null = nul
 }
 
 const answer = (content: unknown) => ({ choices: [{ message: { content: typeof content === 'string' ? content : JSON.stringify(content) } }] })
-const GOOD = {
+const GOOD: Omit<RepoSummary, 'writtenAt'> = {
   summary: 'Cart totals is close to done. Checkout was merged last week.',
   highlights: [
     { kind: 'pr', text: 'Cart totals is still a draft', ref: '#7' },
