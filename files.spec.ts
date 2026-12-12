@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { getTableColumns } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { repoSources } from './schema'
@@ -61,12 +60,7 @@ describe('mimeForFile (extension table first, then a byte-format check)', () => 
   })
 })
 
-describe('migration 0161 is expand/contract (D15): the old blue-green slot keeps working', () => {
-  const sql = readFileSync('drizzle/0161_repo_files.sql', 'utf8')
-  it('does not drop repo_sources.doc_shas; the drop ships one release later', () => {
-    expect(sql).not.toMatch(/DROP\s+COLUMN[^;]*doc_shas/i)
-    expect(sql).toContain('dropped in a later release (D15)')
-  })
+describe('repo_sources.doc_shas stays until the contract release (D15; migration check in the core)', () => {
   it('the Drizzle schema still knows the column (defaulted, so new code never writes it)', () => {
     const col = getTableColumns(repoSources).docShas
     expect(col?.name).toBe('doc_shas')
