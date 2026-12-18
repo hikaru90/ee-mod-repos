@@ -1,8 +1,9 @@
 import { error, fail, redirect } from '@sveltejs/kit'
-import { pageHost, pageRefusal, type PageErrorReport } from 'eigen-sdk/official'
+import { pageHost, pageRefusal, readerLocale, type Locale, type PageErrorReport } from 'eigen-sdk/official'
 import type { Actions, ModuleRequestEvent, PageServerLoad } from 'eigen-sdk/official/ui/types'
 import { ReposError } from '../../../errors'
 import { reposActive, reposService } from '../../../live'
+import { serverMessages as sm } from '../../../server-messages'
 
 /**
  * GitHub repos (plan/github-drive.md §1, §2): admin only. The token is pasted
@@ -11,13 +12,16 @@ import { reposActive, reposService } from '../../../live'
  * this page returns the token, only its last four characters.
  */
 
-async function requireAdmin(locals: ModuleRequestEvent['locals']): Promise<{ userId: string }> {
-  const user = locals.user
+async function requireAdmin(event: {
+  request: Request
+  locals: ModuleRequestEvent['locals']
+}): Promise<{ userId: string; locale: Locale }> {
+  const user = event.locals.user
   if (!user) throw redirect(302, '/login')
+  const locale = await readerLocale(event)
   // Owner or admin (the SDK page host reads the member's role, as isUserAdmin did).
-  if (!(await pageHost().member(user.id))?.admin)
-    error(403, 'Only the owner or an admin can connect GitHub repos.')
-  return { userId: user.id }
+  if (!(await pageHost().member(user.id))?.admin) error(403, sm.t('forbidden', locale))
+  return { userId: user.id, locale }
 }
 
 /** The repos service (Drive's source writer is looked up through its port on every call). */
@@ -34,6 +38,7 @@ function field(form: FormData, key: string): string {
 type Ctx = { attempted: string; tool?: string; input?: unknown }
 
 async function act<T extends Record<string, unknown>>(
+  locale: Locale,
   action: string,
   ctx: Ctx,
   run: () => Promise<T>,
@@ -42,7 +47,7 @@ async function act<T extends Record<string, unknown>>(
     return { action, ok: true as const, ...(await run()) }
   } catch (err) {
     if (err instanceof ReposError)
-      return fail(400, { action, ...pageHost().errorReport(err, { ...ctx, plain: () => err.message }) })
+      return fail(400, { action, ...pageHost().errorReport(err, { ...ctx, plain: () => err.in(locale) }) })
     throw err
   }
 }
@@ -50,8 +55,8 @@ async function act<T extends Record<string, unknown>>(
 const refuse = (action: string, sentence: string, ctx: Ctx & { cause: string }) =>
   fail(400, { action, ...pageRefusal(sentence, ctx) })
 
-export const load = (async ({ locals }) => {
-  await requireAdmin(locals)
+export const load = (async ({ locals, request }) => {
+  const { locale } = await requireAdmin({ locals, request })
   const active = (await reposActive()) === true
   const repos = await service()
   const tokens = await repos.tokens()
@@ -82,7 +87,7 @@ export const load = (async ({ locals }) => {
             if (!(err instanceof ReposError)) throw err
             visibleError = pageHost().errorReport(err, {
               attempted: `Listing the GitHub repos the token of ${t.login} can see (Drive › GitHub)`,
-              plain: () => err.message,
+              plain: () => err.in(locale),
             })
           }
         }
@@ -127,11 +132,13 @@ export const load = (async ({ locals }) => {
 
 export const actions = {
   addToken: async ({ locals, request }) => {
-    const me = await requireAdmin(locals)
+    const me = await requireAdmin({ locals, request })
+    const { locale } = me
     const token = field(await request.formData(), 'token')
     const repos = await service()
     // The token itself never goes into a report.
     return act(
+      locale,
       'addToken',
       { attempted: 'Connecting a GitHub token (Drive › GitHub)' },
       async () => ({
@@ -140,11 +147,12 @@ export const actions = {
     )
   },
   replaceToken: async ({ locals, request }) => {
-    await requireAdmin(locals)
+    const { locale } = await requireAdmin({ locals, request })
     const form = await request.formData()
     const repos = await service()
     const tokenId = field(form, 'tokenId')
     return act(
+      locale,
       'replaceToken',
       { attempted: `Replacing the GitHub token ${tokenId} (Drive › GitHub)` },
       async () => ({
@@ -153,62 +161,65 @@ export const actions = {
     )
   },
   removeToken: async ({ locals, request }) => {
-    await requireAdmin(locals)
+    const { locale } = await requireAdmin({ locals, request })
     const tokenId = field(await request.formData(), 'tokenId')
     const repos = await service()
     return act(
+      locale,
       'removeToken',
       { attempted: `Removing the GitHub token ${tokenId} (Drive › GitHub)` },
       async () => await repos.removeToken(tokenId),
     )
   },
   setRepo: async ({ locals, request }) => {
-    await requireAdmin(locals)
+    const { locale } = await requireAdmin({ locals, request })
     const form = await request.formData()
     const repoId = Number(field(form, 'repoId'))
     const attempted = 'Ticking or unticking a GitHub repo to sync into Drive (Drive › GitHub)'
     if (!Number.isSafeInteger(repoId) || repoId <= 0)
-      return refuse('setRepo', 'Pick a repo from the list.', {
+      return refuse('setRepo', sm.t('pick_repo', locale), {
         attempted,
         cause: `repoId "${field(form, 'repoId')}" is not a positive integer.`,
       })
     const syncing = field(form, 'syncing') === 'true'
     const tokenId = field(form, 'tokenId')
     const repos = await service()
-    return act('setRepo', { attempted, input: { tokenId, repoId, syncing } }, async () => ({
+    return act(locale, 'setRepo', { attempted, input: { tokenId, repoId, syncing } }, async () => ({
       ...(await repos.setRepo(tokenId, repoId, syncing)),
       syncing,
     }))
   },
   /** All files or docs only (plan/github-drive-full-mirror.md §6); the same as the tool repos.set_copy_mode. */
   setCopyMode: async ({ locals, request }) => {
-    await requireAdmin(locals)
+    const { locale } = await requireAdmin({ locals, request })
     const form = await request.formData()
     const repoId = Number(field(form, 'repoId'))
     const attempted = 'Choosing what a synced GitHub repo copies into Drive (Drive › GitHub)'
     if (!Number.isSafeInteger(repoId) || repoId <= 0)
-      return refuse('setCopyMode', 'Pick a repo from the list.', {
+      return refuse('setCopyMode', sm.t('pick_repo', locale), {
         attempted,
         cause: `repoId "${field(form, 'repoId')}" is not a positive integer.`,
       })
     const mode = field(form, 'mode')
     if (mode !== 'all' && mode !== 'docs')
-      return refuse('setCopyMode', 'Choose all files or docs only.', {
+      return refuse('setCopyMode', sm.t('choose_mode', locale), {
         attempted,
         cause: `mode "${mode}" is neither "all" nor "docs".`,
       })
     const repos = await service()
     return act(
+      locale,
       'setCopyMode',
       { attempted, tool: 'repos.set_copy_mode', input: { repoId, mode } },
       async () => await repos.setCopyMode(repoId, mode),
     )
   },
   syncNow: async ({ locals, request }) => {
-    await requireAdmin(locals)
+    const { locale } = await requireAdmin({ locals, request })
     const sourceId = field(await request.formData(), 'sourceId')
     const repos = await service()
     return act(
+      locale,
       'syncNow',
       { attempted: 'Syncing a GitHub repo into Drive now (Drive › GitHub)', input: { sourceId } },
       async () => {

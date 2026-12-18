@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { gitBlobSha, verifyGitBlobSha } from './git'
 import type { GitHubTokenClient } from 'eigen-sdk/official'
 import { branchTreesOf, mirroredBranches } from './branch-trees'
+import { companyLocale } from 'eigen-sdk/official'
 import { isGitHubTokenError, tokenMessages } from './errors'
 import { REPOS_DRIVE_SOURCE } from './manifest'
 import { treeFolderName } from './names'
@@ -563,7 +564,7 @@ export async function syncClaimed(deps: SyncDeps, row: SourceRow): Promise<SyncO
   const token = await deps.store.token(row.tokenId)
   if (!token) throw new Error(`repo_sources ${row.id} has no token ${row.tokenId}`)
   if (token.expiresAt && token.expiresAt.getTime() <= now.getTime()) {
-    const message = tokenMessages.expired(token.githubLogin, token.expiresAt)
+    const message = tokenMessages.expired(token.githubLogin, token.expiresAt, await companyLocale())
     await stopToken(deps, token, message)
     return { status: 'failed', error: message }
   }
@@ -652,29 +653,31 @@ export async function syncClaimed(deps: SyncDeps, row: SourceRow): Promise<SyncO
       deps.log('[repos] sync failed', { ...fields, kind: err.kind, status: err.status, path: err.path, permission: err.permission })
       if (err.kind === 'too_large') {
         // Not a hiccup: the next normal interval, no retry storm, and words the admin can act on.
-        const message = tokenMessages.tooLarge(deps.tarballMaxBytes)
+        const message = tokenMessages.tooLarge(deps.tarballMaxBytes, await companyLocale())
         await deps.store.updateSource(row.id, { lastError: message, dueAt: next, ...release })
         return { status: 'failed', error: message }
       }
       if (err.kind === 'unauthorized') {
-        const message = tokenMessages.unauthorized(token.githubLogin)
+        const message = tokenMessages.unauthorized(token.githubLogin, await companyLocale())
         await stopToken(deps, token, message)
         return { status: 'failed', error: message }
       }
+      const locale = await companyLocale()
       const message =
         err.kind === 'missing_permission' && err.permission
-          ? tokenMessages.missingPermissions(row.fullName, [err.permission], 'sync')
+          ? tokenMessages.missingPermissions(row.fullName, [err.permission], 'sync', locale)
           : err.kind === 'no_access'
-            ? tokenMessages.noAccess(row.fullName)
+            ? tokenMessages.noAccess(row.fullName, locale)
             : err.kind === 'unavailable'
-              ? tokenMessages.unavailable
-              : tokenMessages.failed
+              ? tokenMessages.unavailable(locale)
+              : tokenMessages.failed(locale)
       await deps.store.updateSource(row.id, { lastError: message, dueAt: next, ...release })
       return { status: 'failed', error: message }
     }
     deps.log('[repos] sync failed', { ...fields, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
-    await deps.store.updateSource(row.id, { lastError: tokenMessages.failed, dueAt: next, ...release })
-    return { status: 'failed', error: tokenMessages.failed }
+    const failed = tokenMessages.failed(await companyLocale())
+    await deps.store.updateSource(row.id, { lastError: failed, dueAt: next, ...release })
+    return { status: 'failed', error: failed }
   }
 }
 

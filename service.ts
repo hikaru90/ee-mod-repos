@@ -3,7 +3,7 @@ import type { SourceRow, TokenRow } from './store'
 import { randomUUID } from 'node:crypto'
 import type { TokenIdentity, TokenRepo } from 'eigen-sdk/official'
 import { branchTreesOf, mirroredBranches } from './branch-trees'
-import { CLASSIC_TOKEN_MESSAGE, isGitHubTokenError, ReposError, tokenMessages } from './errors'
+import { isGitHubTokenError, missingPermissionsError, ReposError } from './errors'
 import { REPOS_DRIVE_SOURCE } from './manifest'
 import { treeFolderName } from './names'
 import { repoKey, treeFolderKey } from './render'
@@ -113,26 +113,26 @@ export function createReposService(deps: SyncDeps): ReposService {
 
   async function check(token: string): Promise<TokenIdentity> {
     const t = token.trim()
-    if (!t) throw new ReposError('Paste the token from GitHub.')
-    if (/\s/.test(t)) throw new ReposError('The token has spaces or line breaks in it. Copy it again from GitHub.')
+    if (!t) throw new ReposError('paste_token')
+    if (/\s/.test(t)) throw new ReposError('token_whitespace')
     let id: TokenIdentity
     try {
       id = await deps.client(t).identity()
     } catch (err) {
       if (isGitHubTokenError(err) && err.kind === 'unauthorized')
-        throw new ReposError('GitHub did not accept this token. Check that you copied all of it.', { cause: err })
-      if (isGitHubTokenError(err)) throw new ReposError('GitHub did not answer. Try again in a minute.', { cause: err })
+        throw new ReposError('token_rejected', undefined, { cause: err })
+      if (isGitHubTokenError(err)) throw new ReposError('github_no_answer', undefined, { cause: err })
       throw err
     }
-    if (id.classic) throw new ReposError(CLASSIC_TOKEN_MESSAGE)
+    if (id.classic) throw new ReposError('classic_token')
     if (id.expiresAt && id.expiresAt.getTime() <= deps.now().getTime())
-      throw new ReposError('This token has already expired. Create a new one on GitHub.')
+      throw new ReposError('token_already_expired')
     return id
   }
 
   async function requireToken(id: string): Promise<TokenRow> {
     const t = await store.token(id)
-    if (!t) throw new ReposError('That token is no longer connected.')
+    if (!t) throw new ReposError('token_gone')
     return t
   }
 
@@ -182,8 +182,8 @@ export function createReposService(deps: SyncDeps): ReposService {
       return await deps.client(unsealToken(token.tokenSealed, deps.key(), token.id)).repos()
     } catch (err) {
       if (isGitHubTokenError(err) && err.kind === 'unauthorized')
-        throw new ReposError(`The GitHub token for ${token.githubLogin} no longer works. Replace it with a new one.`, { cause: err })
-      if (isGitHubTokenError(err)) throw new ReposError('GitHub did not answer. Try again in a minute.', { cause: err })
+        throw new ReposError('token_broken_replace', { login: token.githubLogin }, { cause: err })
+      if (isGitHubTokenError(err)) throw new ReposError('github_no_answer', undefined, { cause: err })
       throw err
     }
   }
@@ -267,16 +267,18 @@ export function createReposService(deps: SyncDeps): ReposService {
       const existing = await store.sourceByRepoId(repoId)
       if (existing && existing.tokenId !== token.id) {
         const other = await store.token(existing.tokenId)
-        throw new ReposError(`${existing.fullName} already syncs through the token of ${other?.githubLogin ?? 'another account'}.`)
+        throw (other
+          ? new ReposError('repo_other_token', { repo: existing.fullName, login: other.githubLogin })
+          : new ReposError('repo_other_account', { repo: existing.fullName }))
       }
       if (!syncing) {
-        if (!existing || !existing.enabled) throw new ReposError('That repo is not synced.')
+        if (!existing || !existing.enabled) throw new ReposError('repo_not_synced')
         await removeRepoFolder({ drive, store }, existing)
         await store.updateSource(existing.id, { ...FRESH_STATE, enabled: false })
         return { fullName: existing.fullName }
       }
       const repo = (await visible(token)).find((r) => r.id === repoId)
-      if (!repo) throw new ReposError('This token cannot see that repo. Check the repos you selected for it on GitHub.')
+      if (!repo) throw new ReposError('token_cannot_see')
       // Fine-grained permissions apply to every selected repo, but GitHub serves a
       // public repo's data anyway: a missing one only shows on private repos, so
       // check this repo before it starts syncing.
@@ -284,20 +286,20 @@ export function createReposService(deps: SyncDeps): ReposService {
       try {
         missing = await deps.client(unsealToken(token.tokenSealed, deps.key(), token.id)).checkAccess(repo.fullName)
       } catch (err) {
-        if (isGitHubTokenError(err) && err.kind === 'no_access') throw new ReposError(tokenMessages.noAccess(repo.fullName), { cause: err })
-        if (isGitHubTokenError(err)) throw new ReposError('GitHub did not answer. Try again in a minute.', { cause: err })
+        if (isGitHubTokenError(err) && err.kind === 'no_access') throw new ReposError('no_access', { repo: repo.fullName }, { cause: err })
+        if (isGitHubTokenError(err)) throw new ReposError('github_no_answer', undefined, { cause: err })
         throw err
       }
-      if (missing.length > 0) throw new ReposError(tokenMessages.missingPermissions(repo.fullName, missing, 'tick'))
+      if (missing.length > 0) throw missingPermissionsError(repo.fullName, missing)
       await store.enableSource({ tokenId: token.id, repoId: repo.id, fullName: repo.fullName, defaultBranch: repo.defaultBranch, dueAt: deps.now() })
       return { fullName: repo.fullName }
     },
 
     async setCopyMode(repoId, mode) {
       const s = (await store.sources()).find((x) => x.repoId === repoId && x.enabled)
-      if (!s) throw new ReposError('That repo is not connected. repos.list shows the connected ones.')
+      if (!s) throw new ReposError('repo_not_connected')
       const token = await store.token(s.tokenId)
-      if (token?.lastError) throw new ReposError(token.lastError)
+      if (token?.lastError) throw ReposError.stored(token.lastError)
       await store.setCopyMode(s.id, mode)
       // Due now, like Sync now: the next tick applies the new file set.
       await store.updateSource(s.id, { dueAt: deps.now() })
@@ -310,12 +312,12 @@ export function createReposService(deps: SyncDeps): ReposService {
         'sourceId' in ref
           ? sources.find((x) => x.id === ref.sourceId)
           : sources.find((x) => x.fullName.toLowerCase() === ref.repo.trim().toLowerCase() || String(x.repoId) === ref.repo.trim())
-      if (!s) throw new ReposError('That repo is not connected. repos.list shows the connected ones.')
+      if (!s) throw new ReposError('repo_not_connected')
       const token = await store.token(s.tokenId)
-      if (token?.lastError) throw new ReposError(token.lastError)
+      if (token?.lastError) throw ReposError.stored(token.lastError)
       const now = deps.now()
       if (s.pausedUntil && s.pausedUntil.getTime() > now.getTime())
-        throw new ReposError(`Syncing is paused until ${s.pausedUntil.toISOString().slice(11, 16)} UTC (GitHub's rate limit).`)
+        throw new ReposError('sync_paused', { time: s.pausedUntil.toISOString().slice(11, 16) })
       await store.updateSource(s.id, { dueAt: now })
       const [claimed] = await store.claimDue({ owner: deps.owner, limit: 1, now, leaseMs: CLAIM_LEASE_MS, onlyId: s.id })
       if (!claimed) return { fullName: s.fullName, outcome: { status: 'queued' } }

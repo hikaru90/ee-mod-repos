@@ -1,4 +1,6 @@
 import type { HighlightKind, PullSnap, RepoSnapshot, RepoSummary } from './snapshot-types'
+import { companyLocale } from 'eigen-sdk/official'
+import { serverMessages } from './server-messages'
 import { z } from 'zod'
 import {
   assertOutputScript,
@@ -37,7 +39,8 @@ export const PROMPT_COMMITS_MAX = 60
 export const PROMPT_PULLS_MAX = 30
 export const FIRST_SENTENCE_MAX = 200
 
-export const NO_MODEL_MESSAGE = 'No model is selected for summaries. The owner selects one under Settings → AI provider.'
+/** Stored with the repo and shown on Drive › GitHub: in the company's language. */
+const noModelMessage = async () => serverMessages.t('no_model', await companyLocale())
 
 export type DeltaCommit = { branch: string; sha: string; subject: string; author: string; date: string }
 export type DeltaPull = { number: number; title: string; author: string | null; headRef: string; baseRef: string; draft: boolean }
@@ -246,7 +249,7 @@ export function createSummarizer(deps: {
 }): ReposSummarizer {
   return async (input) => {
     const userId = await deps.account()
-    if (!userId) return { status: 'no_model', message: NO_MODEL_MESSAGE }
+    if (!userId) return { status: 'no_model', message: await noModelMessage() }
     const language = await deps.language(userId)
     const messages = buildSummaryMessages(input, language)
     const source = messages.map((m) => m.content).join('\n')
@@ -256,7 +259,7 @@ export function createSummarizer(deps: {
       try {
         response = await deps.chat({ userId, messages, temperature: 0, task: 'repos.summary', responseFormat: 'json_object' })
       } catch (err) {
-        if (isLlmNotConfigured(err)) return { status: 'no_model', message: NO_MODEL_MESSAGE }
+        if (isLlmNotConfigured(err)) return { status: 'no_model', message: await noModelMessage() }
         throw err
       }
       let output: SummaryOutput

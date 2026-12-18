@@ -1,6 +1,7 @@
 import type { ReposService, SourceView } from './service'
 import { z } from 'zod'
-import type { ToolDescriptor } from 'eigen-sdk/official'
+import { toolLocale, type ToolDescriptor } from 'eigen-sdk/official'
+import { ReposError } from './errors'
 import { REPOS_MODULE_ID, REPOS_TOOL_NAMES } from './manifest'
 
 /**
@@ -51,6 +52,20 @@ async function liveService(): Promise<ReposService> {
   return await reposService()
 }
 
+/** A repos refusal in the caller's language (a person: theirs; an agent or the CLI: the company's). */
+function localized(handler: ToolDescriptor['handler']): ToolDescriptor['handler'] {
+  return async (ctx, input) => {
+    try {
+      return await handler(ctx, input)
+    } catch (err) {
+      if (!(err instanceof ReposError)) throw err
+      const refusal = ReposError.stored(err.in(await toolLocale(ctx)))
+      refusal.cause = err
+      throw refusal
+    }
+  }
+}
+
 export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
   const service = opts.service ?? liveService
   const [listName, syncName, copyModeName, availableName, setRepoName] = REPOS_TOOL_NAMES
@@ -63,10 +78,10 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: listInput,
       permission: { roles: ['admin', 'agent'] },
-      handler: async (_ctx, input) => {
+      handler: localized(async (_ctx, input) => {
         listInput.parse(input)
         return { repos: (await (await service()).list()).map(view) }
-      },
+      }),
     },
     {
       name: syncName,
@@ -80,10 +95,10 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
       },
       inputSchema: syncInput,
       permission: { roles: ['admin', 'agent'] },
-      handler: async (_ctx, input) => {
+      handler: localized(async (_ctx, input) => {
         const out = await (await service()).syncNow({ repo: syncInput.parse(input).repo })
         return { repo: out.fullName, ...out.outcome }
-      },
+      }),
     },
     {
       name: copyModeName,
@@ -99,11 +114,11 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
       },
       inputSchema: copyModeInput,
       permission: { roles: ['owner', 'admin'] },
-      handler: async (_ctx, input) => {
+      handler: localized(async (_ctx, input) => {
         const { repoId, mode } = copyModeInput.parse(input)
         const out = await (await service()).setCopyMode(repoId, mode)
         return { repo: out.fullName, repoId, copyMode: out.copyMode }
-      },
+      }),
     },
     {
       name: availableName,
@@ -113,7 +128,7 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: availableInput,
       permission: { roles: ['owner', 'admin'] },
-      handler: async (_ctx, input) => {
+      handler: localized(async (_ctx, input) => {
         availableInput.parse(input)
         const svc = await service()
         const tokens = await svc.tokens()
@@ -139,7 +154,7 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
             })),
           ),
         }
-      },
+      }),
     },
     {
       name: setRepoName,
@@ -154,11 +169,11 @@ export function createReposTools(opts: ReposToolDeps = {}): ToolDescriptor[] {
       },
       inputSchema: setRepoInput,
       permission: { roles: ['owner', 'admin'] },
-      handler: async (_ctx, input) => {
+      handler: localized(async (_ctx, input) => {
         const { tokenId, repoId, syncing } = setRepoInput.parse(input)
         const out = await (await service()).setRepo(tokenId, repoId, syncing)
         return { repo: out.fullName, syncing }
-      },
+      }),
     },
   ]
 }
