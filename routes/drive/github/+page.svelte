@@ -217,7 +217,7 @@
           use:enhance={confirmRemove(t.login, t.repos.length)}
         >
           <input type="hidden" name="tokenId" value={t.id} />
-          <Button type="submit" variant="ghost" size="sm">{m.modules_repos_remove_token()}</Button>
+          <Button type="submit" variant="ghost">{m.modules_repos_remove_token()}</Button>
         </form>
       </div>
 
@@ -280,7 +280,7 @@
               </form>
               <form method="POST" action="?/syncNow" use:enhance>
                 <input type="hidden" name="sourceId" value={r.id} />
-                <Button type="submit" size="sm" variant="outline">{m.modules_repos_sync_now()}</Button>
+                <Button type="submit" variant="outline">{m.modules_repos_sync_now()}</Button>
               </form>
               <p class="w-full text-xs text-muted-foreground">
                 {r.copyMode === 'docs'
