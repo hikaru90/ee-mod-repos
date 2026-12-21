@@ -15,6 +15,7 @@
     StatusPill,
     uiLocale,
     type PageProps,
+    Heading,
   } from 'eigen-sdk/official/ui'
   import { reposMessages } from '../../../messages'
 
@@ -204,7 +205,7 @@
     >
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <h2 class="text-base font-semibold">{m.modules_repos_token_of({ login: t.login })}</h2>
+          <Heading level={2}>{m.modules_repos_token_of({ login: t.login })}</Heading>
           <p class="mt-0.5 text-sm text-muted-foreground" data-testid="repos-token-meta">
             …{t.last4} · {t.expiresAt
               ? m.modules_repos_expires({ date: date(t.expiresAt) })
@@ -240,7 +241,7 @@
       {/if}
 
       {#if t.repos.length > 0}
-        <h3 class="mt-5 text-sm font-medium">{m.modules_repos_syncing()}</h3>
+        <Heading level={3} class="mt-5">{m.modules_repos_syncing()}</Heading>
         <ul class="mt-2 divide-y divide-border rounded-md border border-border">
           {#each t.repos as r (r.id)}
             <li
@@ -344,7 +345,7 @@
       {/if}
 
       {#if !t.lastError && !t.expired}
-        <h3 class="mt-5 text-sm font-medium">{m.modules_repos_visible()}</h3>
+        <Heading level={3} class="mt-5">{m.modules_repos_visible()}</Heading>
         {#if t.visibleError}
           <ErrorNotice class="mt-2" {...t.visibleError} />
         {:else if t.visible.length === 0}
