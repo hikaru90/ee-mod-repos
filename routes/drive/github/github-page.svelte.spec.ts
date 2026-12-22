@@ -8,8 +8,15 @@ vi.mock('$app/paths', () => ({ base: '', resolve: (path: string) => path }))
 // The full module (the UI kit re-exports more of it), with this spec's spies over it.
 vi.mock('$app/forms', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  enhance: () => ({ destroy: () => {} }),
+  enhance: (form: HTMLFormElement, submit?: Submit) => {
+    if (submit) submits.set(form, submit)
+    return { destroy: () => {} }
+  },
 }))
+
+type Submit = (input: { cancel: () => void }) => void | ((result: { update: () => Promise<void> }) => Promise<void>)
+/** What each form does before it posts, so a test can run it (the mock above never posts). */
+const submits = vi.hoisted(() => new Map<HTMLFormElement, Submit>())
 
 const at = '2026-11-20T12:00:00.000Z'
 
@@ -131,5 +138,53 @@ describe('/drive/github: which files a repo copies', () => {
     await expect
       .element(page.getByRole('button', { name: 'Copy agent instructions' }))
       .toBeInTheDocument()
+  })
+})
+
+describe('/drive/github: picking the repos to sync', () => {
+  let submitted: HTMLFormElement[]
+  beforeEach(() => {
+    submitted = []
+    vi.spyOn(HTMLFormElement.prototype, 'requestSubmit').mockImplementation(function (this: HTMLFormElement) {
+      submitted.push(this)
+    })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const withVisible = (syncing: boolean) => {
+    const d = data()
+    const visible = [{ id: 7, fullName: 'kindred/shop', private: true, archived: false, syncing }]
+    return { data: { ...d, tokens: [{ ...d.tokens[0], visible }] }, form: null, params: {} } as never
+  }
+  const box = () => page.getByRole('checkbox', { name: 'kindred/shop' })
+
+  it('ticking posts the repo at once; the box then shows what the server says', async () => {
+    render(GitHubPage, withVisible(false))
+    await expect.element(box()).not.toBeChecked()
+    await box().click()
+    await expect.element(box()).toBeChecked()
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]!.getAttribute('action')).toBe('?/setRepo')
+    expect(Object.fromEntries(new FormData(submitted[0]!))).toEqual({ tokenId: 't1', repoId: '7', syncing: 'true' })
+
+    // Refused by the server: the page's data still says it does not sync.
+    const cancel = vi.fn()
+    const after = submits.get(submitted[0]!)!({ cancel })
+    expect(cancel).not.toHaveBeenCalled()
+    await after!({ update: async () => {} })
+    await expect.element(box()).not.toBeChecked()
+  })
+
+  it('unticking asks first: cancel keeps the tick and posts nothing', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(GitHubPage, withVisible(true))
+    await expect.element(box()).toBeChecked()
+    await page.getByText('kindred/shop', { exact: true }).last().click()
+    await expect.element(box()).not.toBeChecked()
+    const cancel = vi.fn()
+    submits.get(submitted[0]!)!({ cancel })
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
+    await expect.element(box()).toBeChecked()
   })
 })

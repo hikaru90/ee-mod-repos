@@ -4,11 +4,13 @@
   import { messageFns, shownErrorOf } from 'eigen-sdk/official'
   import {
     Button,
+    Checkbox,
     docTitle,
     enhance,
     ErrorNotice,
     Input,
     Label,
+    NativeSelect,
     PageFrame,
     resolve,
     SectionHeader,
@@ -51,19 +53,27 @@
 
   const NEW_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
 
+  /** Ticks on their way to the server, by box id; without one a box shows what the server says. */
+  let ticking = $state<Record<string, boolean>>({})
+  const boxId = (tokenId: string, repoId: number) => `repo-${tokenId}-${repoId}`
+
   /** Unticking deletes the repo's Drive folder: ask first. */
   const confirmToggle =
-    (fullName: string, syncing: boolean): SubmitFunction =>
-    ({ formElement, cancel }) => {
+    (fullName: string, syncing: boolean, box: string): SubmitFunction =>
+    ({ cancel }) => {
       if (
         syncing &&
         !confirm(
           m.modules_repos_confirm_stop({ repo: fullName }),
         )
       ) {
-        const box = formElement.querySelector('input[type="checkbox"]') as HTMLInputElement | null
-        if (box) box.checked = true
+        delete ticking[box]
         cancel()
+        return
+      }
+      return async ({ update }) => {
+        await update()
+        delete ticking[box]
       }
     }
 
@@ -106,8 +116,11 @@
     select.form?.requestSubmit()
   }
 
-  function submitOnChange(e: Event & { currentTarget: HTMLInputElement }) {
-    e.currentTarget.form?.requestSubmit()
+  function tick(box: string, on: boolean): void {
+    ticking[box] = on
+    const form = document.getElementById(box)?.closest('form')
+    if (!form) throw new Error(`the repo checkbox ${box} has no form`)
+    form.requestSubmit()
   }
 </script>
 
@@ -265,19 +278,17 @@
                 class="flex items-center gap-2"
               >
                 <input type="hidden" name="repoId" value={r.repoId} />
-                <label for={`copy-mode-${r.id}`} class="text-xs text-muted-foreground">{m.modules_repos_copies()}</label
-                >
-                <select
+                <Label for={`copy-mode-${r.id}`} class="text-muted-foreground">{m.modules_repos_copies()}</Label>
+                <NativeSelect
                   id={`copy-mode-${r.id}`}
                   name="mode"
-                  class="h-8 rounded-md border border-input bg-background px-2 text-sm"
-                  value={r.copyMode}
+                  bind:value={() => r.copyMode, () => {}}
                   onchange={(e) => changeCopyMode(e, r.fullName, r.defaultBranch, r.copyMode)}
                   data-testid={`repos-copy-mode-${r.fullName}`}
                 >
                   <option value="all">{m.modules_repos_all_files()}</option>
                   <option value="docs">{m.modules_repos_docs_only()}</option>
-                </select>
+                </NativeSelect>
               </form>
               <form method="POST" action="?/syncNow" use:enhance>
                 <input type="hidden" name="sourceId" value={r.id} />
@@ -358,27 +369,23 @@
           </p>
           <ul class="mt-2 divide-y divide-border rounded-md border border-border">
             {#each t.visible as v (v.id)}
+              {@const box = boxId(t.id, v.id)}
               <li class="px-4 py-2">
                 <form
                   method="POST"
                   action="?/setRepo"
-                  use:enhance={confirmToggle(v.fullName, v.syncing)}
+                  use:enhance={confirmToggle(v.fullName, v.syncing, box)}
                   class="flex items-center gap-3"
                 >
                   <input type="hidden" name="tokenId" value={t.id} />
                   <input type="hidden" name="repoId" value={v.id} />
                   <input type="hidden" name="syncing" value={String(!v.syncing)} />
-                  <input
-                    id={`repo-${v.id}`}
-                    type="checkbox"
-                    class="size-4"
-                    checked={v.syncing}
-                    onchange={submitOnChange}
+                  <Checkbox
+                    id={box}
+                    bind:checked={() => ticking[box] ?? v.syncing, (on) => tick(box, on)}
                     data-testid={`repos-pick-${v.fullName}`}
                   />
-                  <label for={`repo-${v.id}`} class="min-w-0 flex-1 truncate text-sm"
-                    >{v.fullName}</label
-                  >
+                  <Label for={box} class="min-w-0 flex-1"><span class="truncate">{v.fullName}</span></Label>
                   {#if v.private}<span class="text-xs text-muted-foreground">{m.modules_repos_private()}</span>{/if}
                   {#if v.archived}<span class="text-xs text-muted-foreground"
                       >{m.modules_repos_archived()}</span
